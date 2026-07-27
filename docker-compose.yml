@@ -20,14 +20,22 @@ services:
   # No credentials required. `make docker-up` uses this by default.
   # ---------------------------------------------------------------------
   mlflow:
-    image: ghcr.io/mlflow/mlflow:v2.19.0
+    image: ghcr.io/mlflow/mlflow:v3.14.0
     profiles: ["local-lite"]
     ports:
       - "5000:5000"
     volumes:
       - ./mlflow_db:/db
+    # --allowed-hosts is required as of mlflow 3.x: its server now rejects
+    # any request whose Host header isn't on an allowlist (default:
+    # localhost + private IPs), as DNS-rebinding protection. A Docker
+    # Compose service name like "mlflow:5000" doesn't match that default
+    # allowlist, so every client request (including this project's own
+    # training/promotion code, not just browsers) gets a 403 "Invalid Host
+    # header" without this.
     command: >
       mlflow server --host 0.0.0.0 --port 5000
+      --allowed-hosts mlflow:5000
       --backend-store-uri sqlite:////db/mlflow.db
       --serve-artifacts --artifacts-destination /db/artifacts
     healthcheck:
@@ -127,7 +135,7 @@ services:
     networks: [mlops]
 
   mlflow-prod:
-    image: ghcr.io/mlflow/mlflow:v2.19.0
+    image: ghcr.io/mlflow/mlflow:v3.14.0
     profiles: ["production-like"]
     ports:
       - "5000:5000"
@@ -140,8 +148,10 @@ services:
       MLFLOW_S3_ENDPOINT_URL: http://minio:9000
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+    # See the `mlflow` service above for why --allowed-hosts is required.
     command: >
       mlflow server --host 0.0.0.0 --port 5000
+      --allowed-hosts mlflow-prod:5000
       --backend-store-uri postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
       --serve-artifacts --artifacts-destination s3://${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
     healthcheck:

@@ -50,6 +50,14 @@ def run_promotion_checks(model_name: str | None = None, tracking_uri: str | None
         _record(checks, "candidate_exists", False, str(exc))
         return {"promoted": False, "candidate_version": None, "checks": checks}
     _record(checks, "candidate_exists", True, f"version={candidate_mv.version}")
+    if candidate_mv.run_id is None:
+        _record(
+            checks,
+            "candidate_has_run",
+            False,
+            "model version has no associated run; cannot gate on its metrics",
+        )
+        return {"promoted": False, "candidate_version": str(candidate_mv.version), "checks": checks}
 
     try:
         pyfunc_model = mlflow.pyfunc.load_model(f"models:/{model_name}@{settings.candidate_alias}")

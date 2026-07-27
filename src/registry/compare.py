@@ -26,6 +26,8 @@ def _model_version_info(client: mlflow.MlflowClient, model_name: str, alias: str
         mv = client.get_model_version_by_alias(model_name, alias)
     except Exception:
         return None
+    if mv.run_id is None:
+        return None
     run = client.get_run(mv.run_id)
     metrics = dict(run.data.metrics)
     threshold = run.data.params.get("threshold")

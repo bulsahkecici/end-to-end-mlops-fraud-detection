@@ -3,7 +3,7 @@
 ## Profiles
 
 `docker-compose.yml` defines two independent profiles — pick one, they are
-not meant to run together (both bind port 5000/8000):
+not meant to run together (both bind port 5001/8000 by default):
 
 ### `local-lite` (default, no credentials)
 
@@ -12,7 +12,9 @@ docker compose --profile local-lite up -d mlflow
 ```
 
 - `mlflow`: sqlite backend store + local filesystem artifact store
-  (`./mlflow_db`).
+  (`./mlflow_db`), exposed on `http://localhost:5001` by default. Port 5001
+  avoids macOS AirPlay Receiver's common port-5000 conflict; customize it
+  with `MLFLOW_HOST_PORT`.
 - `api`: builds from `Dockerfile.api`, depends on `mlflow` being healthy, and
   requires a valid explicit deployment state before it becomes healthy.
 - `nginx`: rate-limited reverse proxy in front of `api`, published on

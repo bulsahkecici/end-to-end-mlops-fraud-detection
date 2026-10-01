@@ -13,25 +13,30 @@ limit_req_zone $binary_remote_addr zone=api_limit:10m rate=${RATE_LIMIT_RPS}r/s;
 server {
     listen 80;
 
+    # Docker's embedded DNS resolver keeps the upstream valid after the API
+    # container is recreated and receives a different IP address.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_upstream ${UPSTREAM};
+
     # Liveness/readiness are not rate-limited — monitoring/orchestration
     # probes should never be starved by API traffic.
     location = /health {
-        proxy_pass http://${UPSTREAM}/health;
+        proxy_pass http://$api_upstream/health;
     }
 
     location = /ready {
-        proxy_pass http://${UPSTREAM}/ready;
+        proxy_pass http://$api_upstream/ready;
     }
 
     location = /metrics {
-        proxy_pass http://${UPSTREAM}/metrics;
+        proxy_pass http://$api_upstream/metrics;
     }
 
     location / {
         limit_req zone=api_limit burst=${RATE_LIMIT_BURST} nodelay;
         limit_req_status 429;
 
-        proxy_pass http://${UPSTREAM};
+        proxy_pass http://$api_upstream$request_uri;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

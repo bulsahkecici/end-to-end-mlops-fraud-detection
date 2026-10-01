@@ -55,6 +55,22 @@ curl -s -X POST http://localhost:8000/predict \
   -d '{"records": [{"TransactionAmt": 100.0}]}'
 ```
 
+### macOS / Apple Silicon prerequisites
+
+The repository pins Python 3.11 through `.python-version`, and `make install`
+creates/uses `.venv` automatically. For a Homebrew + Colima setup:
+
+```bash
+brew install python@3.11 libomp colima docker docker-compose docker-buildx
+colima start --cpu 4 --memory 8 --disk 60
+make install
+make docker-up
+```
+
+Docker Desktop can be used instead of Colima; do not run both engines at the
+same time. The checked-in `.dockerignore` excludes all `.venv*` directories,
+including alternate local environments.
+
 ## Quickstart with the real IEEE-CIS dataset
 
 Download the [IEEE-CIS Fraud Detection](https://www.kaggle.com/c/ieee-fraud-detection/data) dataset from Kaggle and place the CSVs into:
@@ -81,6 +97,10 @@ The final `docker compose` command starts `nginx`, a rate-limited
 reverse proxy in front of the API on `http://localhost:8080` (see
 "Rate limiting" in `docs/deployment.md`) — hit that instead of `:8000`
 directly if you want the rate limit enforced.
+
+The MLflow UI is available at `http://localhost:5001`. Port 5001 is used
+because macOS commonly reserves port 5000 for AirPlay Receiver; override it
+with `MLFLOW_HOST_PORT` if needed.
 
 `--sample-rows` uses **deterministic, time-span-preserving sampling** (`SAMPLING_STRATEGY=time_ordered` by default), not a `nrows=N` head-of-file read — see `src/data/sampling.py`.
 
@@ -135,7 +155,8 @@ All configuration is centralized in `src/config.py`. Key variables (full list in
 
 | Variable | Default | Description |
 |---|---|---|
-| `MLFLOW_TRACKING_URI` | `http://localhost:5000` | MLflow server URL |
+| `MLFLOW_HOST_PORT` | `5001` | Host port published by the Docker MLflow service |
+| `MLFLOW_TRACKING_URI` | `http://localhost:5001` | MLflow server URL used by local Python commands |
 | `MODEL_NAME` | `ieee_fraud_lgbm` | Registered model name |
 | `CHAMPION_ALIAS` / `CANDIDATE_ALIAS` | `champion` / `candidate` | Registry aliases used for promotion |
 | `SAMPLE_ROWS` | `300000` | Max transaction rows for `--data-source ieee` training |

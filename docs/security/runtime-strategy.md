@@ -71,7 +71,7 @@ The inspected distroless comparison index was
 
 Both Dockerfiles use public Wolfi index
 `sha256:824f77df45397eb954dfb963db255907ee8842e3446353ce93d688e5e862f51d`.
-The same [38-package OS lock](../../docker/wolfi.packages) applies in builder and
+The same [43-package OS lock](../../docker/wolfi.packages) applies in builder and
 runtime, including Python, actual libc provider, OpenMP/C++ runtime, certificates
 and timezone. Exact unavailable versions fail the build. Python application
 constraints originate from the original SBOM; API model pins remain unchanged.

@@ -196,12 +196,24 @@ def check_predict_batch() -> str:
 
 
 def main() -> int:
+    tmp_dir = None
     if "MLFLOW_TRACKING_URI" not in os.environ:
         tmp_dir = tempfile.mkdtemp(prefix="validate_e2e_mlflow_")
         os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{tmp_dir}/mlflow.db"
     if "DEPLOYMENT_STATE_PATH" not in os.environ:
         state_dir = tempfile.mkdtemp(prefix="validate_e2e_deployment_")
         os.environ["DEPLOYMENT_STATE_PATH"] = str(Path(state_dir) / "current.json")
+    if tmp_dir is not None:
+        # A SQLite store defaults artifacts to ./mlruns in the checkout, so create
+        # the experiment up front with its artifacts next to the throwaway store.
+        import mlflow
+
+        from src.config import settings
+
+        mlflow.MlflowClient(tracking_uri=os.environ["MLFLOW_TRACKING_URI"]).create_experiment(
+            settings.experiment_name,
+            artifact_location=(Path(tmp_dir) / "mlartifacts").resolve().as_uri(),
+        )
     print(f"Using MLFLOW_TRACKING_URI={os.environ['MLFLOW_TRACKING_URI']}\n")
 
     global _api_process

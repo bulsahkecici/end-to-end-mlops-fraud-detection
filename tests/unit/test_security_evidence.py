@@ -424,28 +424,28 @@ def test_runtime_build_tool_policy():
         assert "wolfi-base:latest@sha256:" in runtime
         assert "COPY docker/wolfi.packages /packages" in runtime
         assert "RUN xargs apk add --no-cache < /packages" in runtime
-        assert "python-3.11=3.11.17-r0" in package_pins
-        assert "libgomp=16.2.0-r1" in package_pins
-        assert "libstdc++=16.2.0-r1" in package_pins
-        assert "ca-certificates-bundle=20260909-r2" in package_pins
-        assert "tzdata=2026e-r0" in package_pins
+        assert "python-3.11=3.11.18-r2" in package_pins
+        assert "libgomp=16.2.0-r5" in package_pins
+        assert "libstdc++=16.2.0-r5" in package_pins
+        assert "ca-certificates-bundle=20261118-r0" in package_pins
+        assert "tzdata=2026f-r1" in package_pins
         assert "python -m pip uninstall -y setuptools wheel && python -m pip check" in builder
         assert builder.index("pip uninstall -y setuptools wheel") > builder.index("pip install")
         assert "--only-binary=:all:" in builder
         assert "COPY --from=builder /opt/venv /opt/venv" in runtime
         assert "RUN python -m pip check && python -m pip uninstall -y pip" in runtime
         assert "build-essential" not in contents
-    assert "pyarrow==17.0.0" in (root / "requirements.txt").read_text()
+    assert "pyarrow==26.0.1" in (root / "requirements.txt").read_text()
 
 
-def test_checked_in_baseline_has_only_exact_mlflow_pyarrow_residuals():
+def test_checked_in_baseline_has_only_the_exact_lightgbm_residual():
     entries = security_evidence.load_baseline(security_evidence.BASELINE_PATH)
-    assert len(entries) == 44
-    assert {entry["package"] for entry in entries} == {"mlflow", "pyarrow"}
-    assert {entry["image_role"] for entry in entries} == {"api", "mlflow"}
-    assert all(
-        entry["installed_version"] == "2.22.5" for entry in entries if entry["package"] == "mlflow"
-    )
+    assert {(entry["image_role"], entry["package"]) for entry in entries} == {
+        ("api", "lightgbm"),
+        ("mlflow", "lightgbm"),
+    }
+    assert {entry["vulnerability_id"] for entry in entries} == {"CVE-2026-92786"}
+    assert {entry["installed_version"] for entry in entries} == {"4.6.0"}
 
 
 def test_mlflow_environment_metadata_tolerates_missing_build_tools(monkeypatch):

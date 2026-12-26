@@ -149,8 +149,7 @@ Run the full tests, coverage, Ruff/Black/mypy, `pip check`, reviewed dependency
 audit, both Compose renders and diff checks listed in README. Synthetic CI E2E
 is separate from this real lifecycle. The production-like validator is
 `python scripts/validate_production_e2e.py`; record actual failures and teardown.
-The obsolete Community MinIO image remains an external infrastructure limitation;
-do not substitute a new product or label an unverified stack PASS.
+Never label an unverified stack PASS.
 
 ## Release identity and licensing
 
@@ -158,4 +157,4 @@ The annotated [`ieee-cis-v1` release](https://github.com/bulsahkecici/end-to-end
 
 Repository source code is [MIT licensed](../LICENSE), copyright Bulşah Keçici. IEEE-CIS data is historical competition data governed by its own [Kaggle terms](https://www.kaggle.com/competitions/ieee-fraud-detection/rules); it and the private canonical model binary are not redistributed. Source licensing does not grant rights to those artifacts.
 
-**Production-like E2E = NOT VERIFIED:** legacy Community `minio/minio` distribution is unavailable/access denied; failed workflow `37009722147` remains the evidence. The verified local-lite real-data lifecycle does not establish production readiness for that stack.
+The production-like stack was not verified at release time for that reason (failed workflow `37009722147`). It has since moved to SeaweedFS; see [deployment](deployment.md).

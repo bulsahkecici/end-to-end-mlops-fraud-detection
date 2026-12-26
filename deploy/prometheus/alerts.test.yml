@@ -1,0 +1,171 @@
+# promtool test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy traffic is silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="ieee-fraud-api"}'
+        values: 1x60
+      - series: model_loaded
+        values: 1x60
+      - series: 'model_info{model_name="m", model_version="1"}'
+        values: 1x60
+      - series: 'http_requests_total{endpoint="/predict", status_code="200"}'
+        values: 0+100x60
+      - series: 'http_requests_total{endpoint="/predict", status_code="422"}'
+        values: 0+0x60
+      - series: prediction_exceptions_total
+        values: 0x60
+      - series: authentication_failures_total
+        values: 0x60
+      - series: prediction_log_failures_total
+        values: 0x60
+    promql_expr_test:
+      - expr: count(ALERTS) or vector(0)
+        eval_time: 60m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+
+  - name: unreachable API
+    interval: 1m
+    input_series:
+      - series: 'up{job="ieee-fraud-api"}'
+        values: 1x5 0x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: FraudApiDown
+      - eval_time: 9m
+        alertname: FraudApiDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ieee-fraud-api}
+            exp_annotations: {summary: The fraud API cannot be scraped.}
+
+  - name: missing scrape target
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FraudApiDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: ieee-fraud-api}
+            exp_annotations: {summary: The fraud API cannot be scraped.}
+
+  - name: model missing, prediction errors and lost log entries
+    interval: 1m
+    input_series:
+      - series: model_loaded
+        values: 0x10
+      - series: prediction_exceptions_total
+        values: 0 0 1x10
+      - series: prediction_log_failures_total
+        values: 0 0 1x10
+      - series: 'http_requests_total{endpoint="/predict", status_code="200"}'
+        values: 0+90x20
+      - series: 'http_requests_total{endpoint="/predict", status_code="500"}'
+        values: 0+10x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FraudModelNotLoaded
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: The fraud API is running without a servable model.}
+      - eval_time: 5m
+        alertname: FraudPredictionErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: Prediction requests are failing inside the model pipeline.
+      - eval_time: 5m
+        alertname: FraudPredictionLogFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Served predictions are missing from the prediction log.}
+      - eval_time: 10m
+        alertname: FraudApiServerErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: More than 1% of prediction requests return a server error.
+
+  - name: rejected requests
+    interval: 1m
+    input_series:
+      - series: authentication_failures_total
+        values: 0+5x15
+      - series: request_body_size_rejections_total
+        values: 0+5x15
+      - series: 'semantic_validation_failures_total{code="invalid_numeric"}'
+        values: 0+5x15
+      - series: 'http_requests_total{endpoint="/predict", status_code="200"}'
+        values: 0+100x15
+      - series: 'http_request_duration_seconds_bucket{endpoint="/predict", le="1"}'
+        values: 0+50x30
+      - series: 'http_request_duration_seconds_bucket{endpoint="/predict", le="5"}'
+        values: 0+100x30
+      - series: 'http_request_duration_seconds_bucket{endpoint="/predict", le="+Inf"}'
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FraudApiAuthenticationFailures
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Many requests were rejected for a missing or invalid API key.
+      - eval_time: 12m
+        alertname: FraudApiOversizedRequests
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Many requests were rejected for exceeding the body limit.
+      - eval_time: 12m
+        alertname: FraudApiInvalidRecords
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: More than 1% of prediction requests break the feature contract.
+      - eval_time: 15m
+        alertname: FraudApiHighLatency
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 95th percentile prediction latency is above one second.
+
+  - name: model version change
+    interval: 1m
+    input_series:
+      - series: 'model_info{model_name="m", model_version="1"}'
+        values: 1x5 stale
+      - series: 'model_info{model_name="m", model_version="2"}'
+        values: _x5 1x60
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FraudModelVersionChanged
+        exp_alerts:
+          - exp_labels: {severity: info, model_name: m}
+            exp_annotations:
+              summary: The served model version changed; confirm it was an approved deployment.
+      - eval_time: 40m
+        alertname: FraudModelVersionChanged
+
+  - name: fraud decision rate doubles
+    interval: 1h
+    input_series:
+      - series: predictions_total
+        values: 0+100x240
+      - series: fraud_predictions_total
+        values: 0+3x200 610+10x40
+    alert_rule_test:
+      - eval_time: 199h
+        alertname: FraudDecisionRateShift
+      - eval_time: 228h
+        alertname: FraudDecisionRateShift
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: >-
+                The share of transactions flagged as fraud halved or doubled; run a drift report.

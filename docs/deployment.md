@@ -21,42 +21,53 @@ docker compose --profile local-lite up -d mlflow
   available on loopback `:8000` and `:5000` for local debugging. Local-lite
   is a developer profile, not an internet-facing deployment.
 
-### `production-like` (Postgres + MinIO)
+### `production-like` (Postgres + SeaweedFS)
 
 ```bash
-cp .env.example .env   # then fill in POSTGRES_PASSWORD, MINIO_ROOT_USER/PASSWORD
-docker compose --profile production-like up -d postgres minio minio-init mlflow-prod
+cp .env.example .env   # then fill in POSTGRES_PASSWORD, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
+docker compose --profile production-like up -d postgres object-store object-store-init mlflow-prod
 ```
 
 - `postgres`: MLflow tracking/registry backend store.
-- `minio` + `minio-init`: S3-compatible artifact store; `minio-init` creates
-  the artifact bucket once MinIO is healthy.
-- `mlflow-prod`: MLflow server pointed at Postgres + MinIO.
+- `object-store`: SeaweedFS, an S3-compatible artifact store. It replaced the
+  archived MinIO Community image.
+- `object-store-init`: creates the artifact bucket and fails if the store
+  answers an unauthenticated request. It is safe to run again.
+- `mlflow-prod`: MLflow server pointed at Postgres and the object store.
 - `api-prod`: same image as `api`, points `MLFLOW_TRACKING_URI` at
   `mlflow-prod`.
 - `nginx-prod`: same rate-limiting proxy as `nginx`, in front of `api-prod`.
 
-Only `nginx-prod` publishes a production-like host port. `api-prod`,
-`mlflow-prod`, MinIO, and the MinIO console have no host port mapping and are
-reachable only by services on the internal `mlops` Docker network. This
-prevents a normal host-accessible API bypass around NGINX and does not present
-the unauthenticated MLflow server or object store as internet-safe. Docker
-network membership is a containment boundary, not tenant-grade MLflow
-authentication; do not attach untrusted containers to this network.
+Only `nginx-prod` publishes a production-like host port. `api-prod` and
+`mlflow-prod` are reachable only on the internal `mlops` network. The object
+store sits on a separate `storage` network shared only with MLflow and the
+bucket initializer; its unauthenticated master, volume, and filer listeners stay
+on the container's loopback. Docker network membership is a containment
+boundary, not tenant-grade MLflow authentication; do not attach untrusted
+containers to these networks.
 
-The MLflow server image is based on `mlflow==2.22.5`, matching the Python
-runtime, and adds the pinned Postgres/S3 drivers used by this profile. Compose
-retains the repository's pre-existing public MinIO server/client image intent;
-the Community repository is archived, Community distribution has moved to
-source-only, and those `latest` container references are now obsolete and
-unavailable. Phase 4 does not build or redistribute MinIO. It also does not
-silently substitute AIStor, whose enterprise/evaluation licensing would change
-the project's product assumption. Choosing a maintained S3-compatible object
-store is a future infrastructure decision; this blocker is not expected to
-resolve automatically.
+MLflow 3 rejects unknown `Host` headers. Each server allows its own Compose
+service name plus localhost (`--allowed-hosts`); add a name there before reaching
+MLflow under another hostname.
+
+The object store is a single node without replication. Back up its volume, or
+point `MLFLOW_S3_ENDPOINT_URL` at a managed S3 service, before relying on it.
+
+### Upgrading from MLflow 2
+
+Existing registered models still load and give identical predictions. Back up a
+persistent tracking database first: the MLflow 3 schema upgrade is one-way.
+
+```bash
+cp mlflow_db/mlflow.db mlflow_db/mlflow-2.backup.db
+mlflow db upgrade sqlite:///mlflow_db/mlflow.db
+```
+
+A former MinIO volume is not converted. Copy its bucket to the new store with any
+S3 client while both are running, keeping object keys unchanged.
 
 Compose refuses to start `production-like` if `POSTGRES_PASSWORD`,
-`MINIO_ROOT_USER`, or `MINIO_ROOT_PASSWORD` aren't set (via `${VAR:?...}`)
+`S3_ACCESS_KEY_ID`, or `S3_SECRET_ACCESS_KEY` aren't set (via `${VAR:?...}`)
 — there is no silent fallback to a blank/default credential.
 
 ## Full local workflow
@@ -135,7 +146,7 @@ curl -s http://localhost:8080/ready
 ```
 
 Use `api-prod`/`nginx-prod` with the `production-like` profile. The repeatable
-isolated production-like smoke—including Postgres, MinIO bucket initialization,
+isolated production-like smoke—including Postgres, object-store bucket initialization,
 MLflow, two deployments, no-hot-swap proof, NGINX prediction, and rollback—is:
 
 ```bash
@@ -145,12 +156,9 @@ make production-e2e
 It uses disposable credentials, an isolated Compose project, temporary
 deployment state, and always runs `down -v` for that project. The base
 production-like profile remains NGINX-only; the validator generates a temporary
-Compose override that binds API, MLflow, and MinIO to random loopback-only ports
-for host-side lifecycle probes. The override exists only for the isolated
-validator run and never exposes those services on `0.0.0.0`. The validator is
-retained for an explicit future object-store decision, but currently exits
-non-zero at the obsolete Community MinIO dependency and must not be interpreted
-as a production-like PASS.
+Compose override that binds API, MLflow, Prometheus, and Alertmanager to random
+loopback-only ports for host-side lifecycle probes. CI runs it on every pull
+request.
 
 ## Scaling / process model
 
@@ -201,24 +209,16 @@ Phase 4.
   removed/stale findings, newly available same-major fixes, audit collection
   failures, or malformed results; it does not turn already-reviewed findings
   into a permanently red job.
-- **Accepted dependency risk (reviewed 2026-10-01)**: `pip-audit` reports 54
-  raw findings (28 unique advisory IDs) across `mlflow==2.22.5` and
-  `pyarrow==17.0.0`. All listed MLflow fixes require MLflow 3.x, with several
-  requiring substantially later 3.x releases or having no fixed version.
-  Phase 5 Slice 1 therefore does not make an unproven registry/artifact/model
-  compatibility migration. MLflow is runtime-reachable and must remain on a
-  trusted internal network; features mentioned by several advisories (basic
-  auth, jobs, AI Gateway, webhooks, model serving) are not enabled here, but
-  artifact upload/deserialization findings remain relevant if that boundary
-  is compromised. Network containment reduces external exposure; it does not
-  remediate the advisories or eliminate artifact/internal-network compromise
-  risk. A future MLflow 3 migration requires explicit registry, artifact,
-  model-loading, lifecycle, and rollback compatibility verification. The
-  PyArrow advisory concerns a C++ pre-buffering API that
-  its advisory says is not exposed through Python bindings, so the repository's
-  Python Parquet usage is not believed reachable. The selected PyPI audit
-  service did not return severity scores, so advisory IDs and reachability are
-  recorded rather than invented severities.
+- **Accepted dependency risk (reviewed 2026-12-26)**: moving to MLflow 3.19.0 and
+  PyArrow 26.0.1 reduced the reviewed `pip-audit` set from 28 advisories to two,
+  neither of which has a fixed release. CVE-2026-92786 (LightGBM) needs a
+  malicious text-format model and SHAP prediction; this project loads only its own
+  registry artifacts and never requests contributions. CVE-2026-137940 (Pillow)
+  needs ImageMath division on a crafted image; Pillow is only a plotting
+  dependency of MLflow. MLflow still has no authentication here and must stay on a
+  trusted internal network.
+- **Telemetry**: MLflow and SeaweedFS usage reporting is disabled. Set
+  `MLFLOW_DISABLE_TELEMETRY=false` to opt in.
 - **Security evidence workflow**: `.github/workflows/security-evidence.yml` is
   an explicitly manual, fail-closed workflow rather than a required-CI success
   claim. It downloads Gitleaks 8.30.1, Trivy 0.69.3, and Syft 1.52.0 release
@@ -271,9 +271,9 @@ changed findings/fix snapshots, and expired reviews fail closed. Stale entries
 fail closed until reviewed and reconciled. Never extend the baseline merely to
 make CI green; obtain fresh image evidence and document each unavoidable risk.
 
-The runtime images use digest-pinned public Wolfi with Python 3.11.17 and a
+The runtime images use digest-pinned public Wolfi with Python 3.11.18 and a
 shared exact APK package lock. Matching builder/runtime venvs retain MLflow
-2.22.5 and the fitted-model contract; API uid/gid remains 10001. Application
+3.19.0 and the fitted-model contract; API uid/gid remains 10001. Application
 Python constraints freeze resolution, and wheels are installed without building
 native sources. Both builder and final layer run pip check before runtime pip,
 setuptools and wheel distributions are removed. Existing in-process model
@@ -287,4 +287,3 @@ risk is baselined. See [the runtime decision](security/runtime-strategy.md) for
 alternatives and real container evidence, and [project state](PROJECT_STATE.md)
 for exact CI/artifact status and the Phase 6 gate. Local Colima remains
 unavailable; authoritative runtime/security checks execute in GitHub Actions.
-Existing network containment and the independent MinIO blocker are unchanged.

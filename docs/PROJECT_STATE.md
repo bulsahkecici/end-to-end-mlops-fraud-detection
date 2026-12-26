@@ -1,5 +1,10 @@
 # Project state
 
+> **Current state (2026-12-26):** MLflow 3.19.0, SeaweedFS object storage, an opt-in
+> prediction log, and Prometheus/Alertmanager are in place. See
+> [the latest record](#mlflow-3-object-storage-and-monitoring--2026-12-26). Text below
+> that names MLflow 2.22.5 or MinIO is historical.
+
 - **Current phase:** Final documentation/portfolio audit implementation verified;
   Phase 6 canonical real IEEE-CIS release COMPLETE under the
   explicitly authorized external-infrastructure exception; production-like E2E
@@ -43,27 +48,13 @@ The default outer split remains temporal: earliest 70% train, next 15% developme
   integration. Feature roles and provenance are operator-supplied; optional
   deployment-state validation checks identity but does not independently prove
   feature-schema completeness against the deployed artifact.
-- Production-like Postgres was independently verified healthy and the aligned
-  MLflow/API images build. Complete stack verification is blocked because the
-  archived Community MinIO project has moved to source-only distribution and
-  its pre-existing `minio/minio:latest` container reference is obsolete and
-  unavailable. MinIO initialization, MLflow-over-S3, API, and NGINX therefore
-  remain unverified together. Phase 4 intentionally neither builds Community
-  MinIO from source nor maintains a repository-owned distribution image.
-- AIStor was not substituted for Community MinIO because that would change the
-  project's product and licensing assumptions. Selecting a maintained
-  S3-compatible object store is a future infrastructure decision, not a Phase 4
-  implementation defect; the blocker is not expected to resolve automatically.
+- The production-like stack is single-node: neither Postgres nor the object store is
+  replicated, and only synthetic data has been run through it.
 - API and MLflow bases, OS package versions and Python dependency constraints
   are pinned. Other Compose service references retain their existing tags.
 - Synthetic runs validate plumbing only. Real canonical IEEE-CIS v1 reporting evidence is now recorded separately in `releases/ieee-cis-v1/`.
-- MLflow 2.22.5 remains pinned. The 2026-10-01 `pip-audit` result contains 54
-  raw findings (28 unique advisory IDs) across runtime-reachable MLflow and
-  PyArrow; all listed MLflow fixes require 3.x, several much later 3.x releases
-  or no available fix. Slice 1 contains MLflow to the internal production-like
-  Docker network instead of attempting an unverified major migration. The
-  PyArrow finding's vulnerable C++ pre-buffering API is not exposed through the
-  Python bindings according to the advisory.
+- One LightGBM and one Pillow advisory have no fixed release and are accepted with
+  reasons in `scripts/audit_python_dependencies.py`.
 - A manual fail-closed security-evidence workflow now installs checksum-pinned
   Gitleaks 8.30.1, Trivy 0.69.3, and Syft 1.52.0. It scans full reachable Git
   history with redaction, builds/scans exact local API and MLflow image IDs,
@@ -861,3 +852,30 @@ E2E were still executing at this dated follow-up. Final PR checks and post-merge
 master CI must succeed before final completion is claimed. No extra security
 workflow was dispatched for these prose/license-only changes; prior authoritative
 37018604851 / artifact 11232691606 and the unchanged residual policy remain valid.
+
+## MLflow 3, object storage and monitoring — 2026-12-26
+
+- MLflow 2.22.5 → 3.19.0, PyArrow → 26.0.1 and boto3 → 1.45.8; both images share one
+  Python stack. A model registered by 2.22.5 loaded under 3.19.0 with identical
+  predictions, before and after `mlflow db upgrade`.
+- `pip-audit` reports two advisories without a fixed release (previously 28). Trivy
+  0.69.3 on both locked Python environments reports one HIGH finding per image
+  (previously 22, 8 of them CRITICAL).
+- SeaweedFS replaced the unavailable MinIO Community image. The production-like
+  validator passed: bucket creation and denied anonymous access, two deployments
+  without hot swap, rollback, NGINX rate limit, prediction log surviving container
+  recreation, and Prometheus reaching the API and Alertmanager.
+- That run exposed two defects that local SQLite tests could not: a remote tracking
+  server prefixes registry error messages, which blocked the first promotion; and
+  botocore 1.35 stalled for a minute after each empty upload. Both are fixed.
+- 11 alert rules pass their `promtool` tests; a test alert reached a webhook.
+- 288 tests passed at 88.23% coverage, with Ruff, Black, mypy, `pip check`, the
+  dependency audit and the canonical release verifier.
+- These local runs first used Debian-based stand-ins for the Wolfi images, because the
+  Wolfi registry was unreachable from that machine. CI run
+  [51913728225](https://github.com/bulsahkecici/end-to-end-mlops-fraud-detection/actions/runs/51913728225)
+  and security run
+  [51913727758](https://github.com/bulsahkecici/end-to-end-mlops-fraud-detection/actions/runs/51913727758)
+  then verified the real Wolfi images at `b6a23ef`, after the pinned OS packages were
+  refreshed: one accepted HIGH finding per image (LightGBM), zero OS findings, zero
+  policy issues, and 43/43 Trivy/Syft OS package coverage for both images.

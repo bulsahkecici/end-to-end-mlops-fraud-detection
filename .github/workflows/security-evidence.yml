@@ -84,7 +84,7 @@ jobs:
           from src.modeling.mlflow_wrapper import FraudModelWrapper
           import src.api.app
           import src.registry.promote
-          assert metadata.version("mlflow") == "2.22.5"
+          assert metadata.version("mlflow") == "3.19.0"
           for package in ("setuptools", "wheel"):
               try:
                   metadata.version(package)
@@ -108,7 +108,7 @@ jobs:
               pd.testing.assert_frame_equal(expected, actual)
           print("API serialization, MLflow load, prediction and runtime imports PASS (synthetic smoke only)")
           PY
-          docker run --rm "ieee-fraud-mlflow:security-${GITHUB_SHA}" python -c 'from importlib import metadata; import mlflow, psycopg2, boto3; assert metadata.version("mlflow") == "2.22.5"'
+          docker run --rm "ieee-fraud-mlflow:security-${GITHUB_SHA}" python -c 'from importlib import metadata; import mlflow, psycopg2, boto3; assert metadata.version("mlflow") == "3.19.0"'
           docker run --rm "ieee-fraud-mlflow:security-${GITHUB_SHA}" mlflow server --help
 
       - name: Verify both final runtimes and live API lifecycle

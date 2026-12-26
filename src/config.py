@@ -142,6 +142,17 @@ class Settings:
     )
     api_key: str | None = field(default_factory=lambda: os.environ.get("API_KEY") or None)
     api_key_enabled: bool = field(default_factory=lambda: _env_bool("API_KEY_ENABLED", False))
+    prediction_log_enabled: bool = field(
+        default_factory=lambda: _env_bool("PREDICTION_LOG_ENABLED", False)
+    )
+    prediction_log_dir: Path = field(
+        default_factory=lambda: Path(
+            _env_str("PREDICTION_LOG_DIR", str(PROJECT_ROOT / "artifacts" / "predictions"))
+        )
+    )
+    prediction_log_retention_days: int = field(
+        default_factory=lambda: _env_int("PREDICTION_LOG_RETENTION_DAYS", 30)
+    )
     cors_allow_origins: str = field(default_factory=lambda: _env_str("CORS_ALLOW_ORIGINS", "*"))
 
     def __post_init__(self) -> None:
@@ -154,6 +165,8 @@ class Settings:
 
         if self.api_key_enabled and not self.api_key:
             raise ConfigError("API_KEY_ENABLED=true requires API_KEY to be set.")
+        if self.prediction_log_retention_days < 1:
+            raise ConfigError("PREDICTION_LOG_RETENTION_DAYS must be at least 1.")
         ratios = (self.train_ratio, self.val_ratio, self.test_ratio)
         if any(r <= 0 for r in ratios) or abs(sum(ratios) - 1.0) > 1e-6:
             raise ConfigError(f"TRAIN_RATIO+VAL_RATIO+TEST_RATIO must sum to 1.0, got {ratios}")

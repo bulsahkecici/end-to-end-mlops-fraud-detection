@@ -120,6 +120,7 @@ def register_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def request_context(request: Request, call_next):
         request_id = str(uuid.uuid4())
+        request.state.request_id = request_id
         start = time.perf_counter()
         endpoint = normalized_route_label(request)
         method = normalized_method_label(request.method)

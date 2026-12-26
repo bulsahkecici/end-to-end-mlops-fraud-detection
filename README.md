@@ -36,7 +36,8 @@ flowchart LR
   Champion --> Deploy[Explicit immutable deployment]
   Deploy --> API[FastAPI and optional NGINX]
   Deploy --> Final[Reserved final-test report]
-  API --> Monitor[Metrics and offline drift]
+  API --> Monitor[Metrics, alerts and prediction log]
+  Monitor --> Drift[Offline drift]
 ```
 
 Training and inference use the same fitted preprocessing/model object. [Architecture details](docs/architecture.md).
@@ -87,15 +88,15 @@ Each record requires at least one non-missing recognized usable model feature. N
 
 ## Monitoring and security
 
-Offline drift reports use reference-derived bins, bounded category buckets and reproducible fingerprints. Runtime metrics and redacted structured request logs are implemented. Delayed-label performance monitoring, persisted prediction logs and alert integration remain deferred. [Monitoring guide](docs/monitoring.md).
+Prometheus metrics feed tested alert rules (`docker compose --profile monitoring`); Alertmanager can forward them to a webhook. An opt-in prediction log stores only model features, expires automatically, and exports directly into the offline drift report, which uses reference-derived bins, bounded category buckets and reproducible fingerprints. Delayed-label performance monitoring remains deferred. [Monitoring guide](docs/monitoring.md).
 
-Serving images use digest-pinned public Wolfi/Python 3.11.17 and 38 locked OS packages. Authoritative Phase 5 evidence: zero OS HIGH/CRITICAL findings; **22 accepted Python residual findings per image**, including 8 CRITICAL, expiring 2026-11-01. Accepted risk is not remediation or vulnerability-free operation. Gitleaks, Trivy, Syft-generated SPDX SBOMs, exact OS inventory coverage and runtime compatibility checks are documented in [project state](docs/PROJECT_STATE.md) and [security decision](docs/security/runtime-strategy.md).
+Serving images use digest-pinned public Wolfi/Python 3.11 with locked OS and Python packages. MLflow 3.19.0 replaced 2.22.5 and removed all 22 previously accepted findings per image. One HIGH finding per image, CVE-2026-92786 in LightGBM, has no released fix and is accepted until 2027-03-26 because its attack path (untrusted text models with SHAP prediction) is not used. Gitleaks, Trivy and Syft evidence is documented in [project state](docs/PROJECT_STATE.md) and [security decision](docs/security/runtime-strategy.md).
 
 ## Known limitations
 
 The final threshold misses 47.3% of holdout fraud and flags 2,042 legitimate transactions; operational review and domain validation are needed. No subgroup fairness, current-traffic evaluation or cloud production SLA is claimed. Canonical model execution used macOS arm64 Python 3.11.15; container compatibility checks cover Linux amd64 synthetic artifacts. Reproduction can vary numerically across architectures and parallel implementations.
 
-**Production-like E2E = NOT VERIFIED.** Compose defines Postgres/MinIO/S3/MLflow/API/NGINX, but the legacy Community `minio/minio` distribution is unavailable/access denied (failed workflow `37009722147`). The local-lite real IEEE-CIS lifecycle is verified. No object-store replacement was introduced and no complete production-stack PASS is claimed. Restricted data and canonical model artifacts remain local, so reproducing them requires permitted access and training.
+The production-like stack (Postgres, SeaweedFS object storage, MLflow, API, NGINX, Prometheus, Alertmanager) is verified end to end with synthetic data only, on a single node without high availability. Restricted data and canonical model artifacts remain local, so reproducing them requires permitted access and training. The canonical release itself was produced with MLflow 2.22.5.
 
 ## Local development: SYNTHETIC SMOKE / PLUMBING EVIDENCE
 
@@ -121,6 +122,8 @@ ruff check src tests scripts
 black --check src tests scripts
 mypy src
 make security-audit
+make alerts-check
+make production-e2e
 ```
 
 ## Project structure

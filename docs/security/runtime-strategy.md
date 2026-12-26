@@ -1,6 +1,10 @@
 # Phase 5 production runtime decision
 
-The selected runtime is **public Wolfi with upstream Python 3.11.17**, using
+> Update 2026-12-26: both images now carry MLflow 3.19.0 and PyArrow 26.0.1. The
+> base-image decision below is unchanged; its MLflow 2.22.5 findings and MinIO notes
+> are historical.
+
+The selected runtime is **public Wolfi with upstream Python 3.11.18**, using
 matched builder/runtime packages and a venv. Both images preserve MLflow 2.22.5,
 the API/model contract, auth/network configuration and separate promotion and
 deployment lifecycle. No model methodology or Phase 6 work is included.
@@ -67,7 +71,7 @@ The inspected distroless comparison index was
 
 Both Dockerfiles use public Wolfi index
 `sha256:824f77df45397eb954dfb963db255907ee8842e3446353ce93d688e5e862f51d`.
-The same [38-package OS lock](../../docker/wolfi.packages) applies in builder and
+The same [43-package OS lock](../../docker/wolfi.packages) applies in builder and
 runtime, including Python, actual libc provider, OpenMP/C++ runtime, certificates
 and timezone. Exact unavailable versions fail the build. Python application
 constraints originate from the original SBOM; API model pins remain unchanged.

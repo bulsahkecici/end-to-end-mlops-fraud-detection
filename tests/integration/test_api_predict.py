@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from src.api.metrics import (
     MODEL_LOAD_FAILURES_TOTAL,
+    PREDICTION_LOG_FAILURES_TOTAL,
     READINESS_FAILURES_TOTAL,
     REQUEST_BODY_REJECTIONS_TOTAL,
     SEMANTIC_VALIDATION_FAILURES_TOTAL,
@@ -15,6 +16,7 @@ from src.api.metrics import (
 from src.config import settings
 from src.deployment.lifecycle import deploy_champion
 from src.modeling.train import run_training
+from src.monitoring.prediction_log import PredictionLog
 
 
 @pytest.fixture
@@ -367,3 +369,37 @@ def test_champion_alias_change_does_not_change_running_deployment(promoted_clien
     assert ready.json()["model_version"] == first["model_version"]
     assert prediction.status_code == 200
     assert prediction.json()["model_version"] == first["model_version"]
+
+
+def test_prediction_log_is_off_by_default(promoted_client):
+    client, _, _ = promoted_client
+    assert client.app.state.prediction_log is None
+
+
+def test_served_predictions_are_logged_and_a_log_fault_does_not_fail_requests(
+    promoted_client, tmp_path, monkeypatch
+):
+    client, result, _ = promoted_client
+    log_dir = tmp_path / "predictions"
+    monkeypatch.setattr(client.app.state, "prediction_log", PredictionLog(log_dir, 30))
+    payload = {"records": [{"TransactionAmt": 10.0, "unknown_field": "private"}]}
+
+    response = client.post("/predict", json=payload)
+    assert response.status_code == 200
+    assert client.post("/predict", json={"records": [{"unknown": 1}]}).status_code == 422
+
+    (path,) = log_dir.iterdir()
+    (entry,) = [json.loads(line) for line in path.read_text().splitlines()]
+    assert entry["features"] == {"TransactionAmt": 10.0}
+    assert entry["prediction"] == response.json()["predictions"][0]
+    assert entry["request_id"] == response.headers["X-Request-ID"]
+    assert entry["model_version"] == result["model_version"]
+    assert entry["run_id"] == result["run_id"]
+
+    def fail(**_):
+        raise OSError("disk full")
+
+    before = PREDICTION_LOG_FAILURES_TOTAL._value.get()
+    monkeypatch.setattr(client.app.state.prediction_log, "append", fail)
+    assert client.post("/predict", json=payload).status_code == 200
+    assert PREDICTION_LOG_FAILURES_TOTAL._value.get() == before + 1

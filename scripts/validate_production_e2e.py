@@ -3,7 +3,7 @@
 
 The base production-like profile publishes only NGINX. For this isolated
 validator, a generated Compose override temporarily binds API, MLflow, and
-MinIO to random loopback-only ports so host-side lifecycle code can exercise
+Prometheus to random loopback-only ports so host-side lifecycle code can exercise
 them without weakening the production configuration. The script always tears
 the stack down, including volumes, before exiting.
 """
@@ -65,9 +65,6 @@ def _run(
 def _write_validation_override(path: Path) -> None:
     path.write_text("""# Generated for scripts/validate_production_e2e.py only.
 services:
-  minio:
-    ports:
-      - "127.0.0.1:${MINIO_HOST_PORT}:9000"
   mlflow-prod:
     ports:
       - "127.0.0.1:${MLFLOW_HOST_PORT}:5000"
@@ -163,6 +160,38 @@ def _assert_nginx_rate_limit(base_url: str) -> None:
         raise E2EFailure(f"NGINX rate-limit smoke expected 200 and 429, got {sorted(set(codes))}")
 
 
+def _assert_prediction_log(compose: list[str], env: dict[str, str], *run_ids: str) -> None:
+    """Predictions served before container recreation must survive in the volume."""
+    script = (
+        "import json,pathlib;"
+        "print(json.dumps(sorted({json.loads(l)['run_id'] for p in "
+        "pathlib.Path('/var/lib/fraud-api/predictions').glob('*.jsonl') "
+        "for l in p.read_text().splitlines()})))"
+    )
+    result = _run(compose + ["exec", "-T", "api-prod", "python", "-c", script], env=env)
+    logged = json.loads(result.stdout)
+    if logged != sorted(run_ids):
+        raise E2EFailure(f"prediction log runs {logged} != served runs {sorted(run_ids)}")
+
+
+def _assert_monitoring(prometheus_port: int, *, timeout: int = 90) -> None:
+    base = f"http://127.0.0.1:{prometheus_port}/api/v1"
+    _wait_json(f"{base}/status/buildinfo")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _, targets = _http_json(f"{base}/targets?state=active")
+        _, managers = _http_json(f"{base}/alertmanagers")
+        healthy = [target["health"] for target in targets["data"]["activeTargets"]] == ["up"]
+        if healthy and len(managers["data"]["activeAlertmanagers"]) == 1:
+            break
+        time.sleep(2)
+    else:
+        raise E2EFailure("Prometheus did not reach the API and Alertmanager")
+    _, rules = _http_json(f"{base}/rules?type=alert")
+    if not any(group["rules"] for group in rules["data"]["groups"]):
+        raise E2EFailure("Prometheus loaded no alert rules")
+
+
 def main() -> int:
     project_name = f"phase4e2e-{secrets.token_hex(4)}"
     base_compose = [
@@ -175,7 +204,9 @@ def main() -> int:
         "--profile",
         "production-like",
     ]
-    mlflow_port, api_port, nginx_port, minio_port = (_free_port() for _ in range(4))
+    mlflow_port, api_port, nginx_port, prometheus_port, alertmanager_port = (
+        _free_port() for _ in range(5)
+    )
 
     with tempfile.TemporaryDirectory(prefix="phase4_deployment_") as temporary:
         override_path = Path(temporary) / "validator.compose.yml"
@@ -191,6 +222,8 @@ def main() -> int:
             project_name,
             "--profile",
             "production-like",
+            "--profile",
+            "monitoring",
         ]
         state_dir = Path(temporary) / "state"
         state_dir.mkdir(mode=0o755)
@@ -201,13 +234,15 @@ def main() -> int:
                 "POSTGRES_DB": "mlflow",
                 "POSTGRES_USER": "mlflow",
                 "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
-                "MINIO_ROOT_USER": "phase4e2e",
-                "MINIO_ROOT_PASSWORD": secrets.token_urlsafe(24),
+                "S3_ACCESS_KEY_ID": "phase4e2e",
+                "S3_SECRET_ACCESS_KEY": secrets.token_urlsafe(24),
                 "MLFLOW_ARTIFACT_BUCKET": "mlflow-artifacts",
                 "MLFLOW_HOST_PORT": str(mlflow_port),
                 "API_HOST_PORT": str(api_port),
                 "NGINX_HOST_PORT": str(nginx_port),
-                "MINIO_HOST_PORT": str(minio_port),
+                "PROMETHEUS_HOST_PORT": str(prometheus_port),
+                "ALERTMANAGER_HOST_PORT": str(alertmanager_port),
+                "PREDICTION_LOG_ENABLED": "true",
                 "DEPLOYMENT_STATE_DIR": str(state_dir),
                 "DEPLOYMENT_STATE_PATH": str(state_path),
                 "MLFLOW_TRACKING_URI": f"http://127.0.0.1:{mlflow_port}",
@@ -221,9 +256,14 @@ def main() -> int:
         try:
             _assert_base_profile_is_contained(base_compose, env)
             _run(compose + ["config"], env=env)
-            _run(compose + ["build", "mlflow-prod", "api-prod"], env=env, timeout=1200)
             _run(
-                compose + ["up", "-d", "postgres", "minio", "minio-init", "mlflow-prod"],
+                compose + ["build", "object-store-init", "mlflow-prod", "api-prod"],
+                env=env,
+                timeout=1200,
+            )
+            _run(
+                compose
+                + ["up", "-d", "postgres", "object-store", "object-store-init", "mlflow-prod"],
                 env=env,
                 timeout=600,
             )
@@ -241,8 +281,8 @@ def main() -> int:
                 ],
                 env=env,
             )
-            _wait_http_ok(f"http://127.0.0.1:{minio_port}/minio/health/live")
-            _run(compose + ["run", "--rm", "--no-deps", "minio-init"], env=env)
+            # Bucket creation must be repeatable, and anonymous access must stay denied.
+            _run(compose + ["run", "--rm", "--no-deps", "object-store-init"], env=env)
             _wait_http_ok(f"http://127.0.0.1:{mlflow_port}/health")
 
             from src.config import settings
@@ -303,6 +343,9 @@ def main() -> int:
             _run(compose + ["up", "-d", "--force-recreate", "api-prod"], env=env)
             _assert_serving(f"http://127.0.0.1:{nginx_port}", first["model_version"])
             _assert_nginx_rate_limit(f"http://127.0.0.1:{nginx_port}")
+            _assert_prediction_log(compose, env, first["run_id"], second["run_id"])
+            _run(compose + ["up", "-d", "prometheus", "alertmanager"], env=env)
+            _assert_monitoring(prometheus_port)
 
             print(
                 "PASS production-like lifecycle "

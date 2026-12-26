@@ -35,6 +35,10 @@ FRAUD_PREDICTIONS_TOTAL = Counter(
 PREDICTION_EXCEPTIONS_TOTAL = Counter(
     "prediction_exceptions_total", "Total exceptions raised while handling /predict"
 )
+PREDICTION_LOG_FAILURES_TOTAL = Counter(
+    "prediction_log_failures_total",
+    "Total served prediction batches that could not be written to the prediction log",
+)
 AUTHENTICATION_FAILURES_TOTAL = Counter(
     "authentication_failures_total", "Total requests rejected by API-key authentication"
 )
@@ -94,6 +98,7 @@ __all__ = [
     "PREDICTIONS_TOTAL",
     "FRAUD_PREDICTIONS_TOTAL",
     "PREDICTION_EXCEPTIONS_TOTAL",
+    "PREDICTION_LOG_FAILURES_TOTAL",
     "AUTHENTICATION_FAILURES_TOTAL",
     "REQUEST_BODY_REJECTIONS_TOTAL",
     "SEMANTIC_VALIDATION_FAILURES_TOTAL",

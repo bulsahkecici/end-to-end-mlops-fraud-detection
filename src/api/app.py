@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 import pandas as pd
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 
 from src.api.dependencies import load_model_into_state, model_state, require_model
 from src.api.metrics import (
@@ -26,6 +27,7 @@ from src.api.metrics import (
     FRAUD_PREDICTIONS_TOTAL,
     PREDICT_BATCH_SIZE,
     PREDICTION_EXCEPTIONS_TOTAL,
+    PREDICTION_LOG_FAILURES_TOTAL,
     PREDICTIONS_TOTAL,
     READINESS_FAILURES_TOTAL,
     SEMANTIC_VALIDATION_FAILURES_TOTAL,
@@ -40,9 +42,10 @@ from src.api.schemas import (
     PredictResponse,
     ReadyResponse,
 )
-from src.api.validation import SemanticValidationError, validate_records
+from src.api.validation import ModelFeatureContract, SemanticValidationError, validate_records
 from src.config import settings
 from src.logging_config import configure_logging
+from src.monitoring.prediction_log import PredictionLog
 
 configure_logging()
 logger = logging.getLogger("src.api")
@@ -51,6 +54,11 @@ logger = logging.getLogger("src.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_model_into_state()
+    app.state.prediction_log = (
+        PredictionLog(settings.prediction_log_dir, settings.prediction_log_retention_days)
+        if settings.prediction_log_enabled
+        else None
+    )
     yield
 
 
@@ -88,7 +96,9 @@ def metrics() -> Response:
 
 
 @app.post("/predict", response_model=PredictResponse)
-def predict(body: PredictRequest, model=Depends(require_model)) -> PredictResponse:
+def predict(
+    body: PredictRequest, request: Request, model=Depends(require_model)
+) -> PredictResponse:
     PREDICT_BATCH_SIZE.observe(len(body.records))
     feature_contract = model_state.feature_contract
     if feature_contract is None:
@@ -132,8 +142,37 @@ def predict(body: PredictRequest, model=Depends(require_model)) -> PredictRespon
     ]
     PREDICTIONS_TOTAL.inc(len(predictions))
     FRAUD_PREDICTIONS_TOTAL.inc(sum(p.fraud_prediction for p in predictions))
+    _log_predictions(request, body.records, predictions, feature_contract)
     return PredictResponse(
         predictions=predictions,
         model_name=settings.model_name,
         model_version=model_state.model_version,
     )
+
+
+def _log_predictions(
+    request: Request,
+    records: list[dict[str, Any]],
+    predictions: list[PredictionItem],
+    feature_contract: ModelFeatureContract,
+) -> None:
+    """Persist a served batch when enabled; a logging fault never fails the request."""
+    prediction_log: PredictionLog | None = request.app.state.prediction_log
+    if prediction_log is None:
+        return
+    try:
+        prediction_log.append(
+            records=records,
+            predictions=[prediction.model_dump() for prediction in predictions],
+            feature_names=feature_contract.model_fields,
+            model_name=settings.model_name,
+            model_version=str(model_state.model_version),
+            run_id=str(model_state.run_id),
+            request_id=request.state.request_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - monitoring must not take down serving
+        PREDICTION_LOG_FAILURES_TOTAL.inc()
+        logger.error(
+            "prediction_log_failed",
+            extra={"batch_size": len(records), "error_type": type(exc).__name__},
+        )

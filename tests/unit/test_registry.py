@@ -267,3 +267,38 @@ def test_candidate_alias_movement_blocks_promotion(mlflow_tmp_uri, monkeypatch):
     with pytest.raises(MlflowException):
         client.get_model_version_by_alias(settings.model_name, settings.champion_alias)
     assert result["candidate_version"] == trained["model_version"]
+
+
+def test_alias_lookup_only_treats_exact_absence_as_missing():
+    from mlflow.protos.databricks_pb2 import (
+        INTERNAL_ERROR,
+        INVALID_PARAMETER_VALUE,
+        RESOURCE_DOES_NOT_EXIST,
+    )
+
+    def lookup(message, code):
+        def fail(*_):
+            raise MlflowException(message, error_code=code)
+
+        client = SimpleNamespace(get_model_version_by_alias=fail)
+        return get_alias_model_version(client, "fraud", "champion")
+
+    missing_model = "Registered Model with name=fraud not found"
+    missing_alias = "Registered model alias champion not found."
+    for prefix in ("", "RESOURCE_DOES_NOT_EXIST: "):
+        assert lookup(prefix + missing_model, RESOURCE_DOES_NOT_EXIST) is None
+    for prefix in ("", "INVALID_PARAMETER_VALUE: "):
+        assert lookup(prefix + missing_alias, INVALID_PARAMETER_VALUE) is None
+    for message, code in (
+        (missing_model, INTERNAL_ERROR),
+        ("Registered Model with name=other not found", RESOURCE_DOES_NOT_EXIST),
+        ("artifact store not found", RESOURCE_DOES_NOT_EXIST),
+    ):
+        with pytest.raises(RegistryLookupError):
+            lookup(message, code)
+
+
+def test_candidate_without_source_run_is_blocked():
+    report = compare_model_versions(None, "fraud", SimpleNamespace(version="1", run_id=None), None)
+    assert report["decision"] == "blocked"
+    assert "has no source run" in report["reason"]

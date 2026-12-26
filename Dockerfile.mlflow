@@ -5,7 +5,7 @@ RUN python3.11 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY docker/mlflow.constraints /constraints.txt
 RUN pip install --no-cache-dir --only-binary=:all: -c /constraints.txt \
-    mlflow==2.22.5 sqlalchemy==2.0.51 psycopg2-binary==2.9.10 boto3==1.35.90 \
+    mlflow==3.19.0 pyarrow==26.0.1 sqlalchemy==2.0.51 psycopg2-binary==2.9.10 boto3==1.45.8 \
     lightgbm==4.6.0 numpy==2.0.2 pandas==2.2.3 scikit-learn==1.5.2 joblib==1.4.2
 RUN python -m pip uninstall -y setuptools wheel && python -m pip check
 
@@ -13,6 +13,7 @@ FROM cgr.dev/chainguard/wolfi-base:latest@sha256:824f77df45397eb954dfb963db25590
 COPY docker/wolfi.packages /packages
 RUN xargs apk add --no-cache < /packages
 COPY --from=builder /opt/venv /opt/venv
-ENV PATH=/opt/venv/bin:$PATH LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PATH=/opt/venv/bin:$PATH LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    MLFLOW_DISABLE_TELEMETRY=true
 RUN python -m pip check && python -m pip uninstall -y pip
 CMD ["python"]

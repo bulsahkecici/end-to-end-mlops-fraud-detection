@@ -49,12 +49,22 @@ class PromotionComparisonError(RuntimeError):
 
 
 def get_alias_model_version(client: Any, model_name: str, alias: str) -> Any | None:
-    """Return ``None`` only for MLflow's exact missing-alias response."""
+    """Return ``None`` only for MLflow's exact missing-alias or missing-model response.
+
+    MLflow 3 reports an alias lookup on a never-registered model as
+    ``RESOURCE_DOES_NOT_EXIST``; MLflow 2 used the missing-alias response for both.
+    Every other failure stays an error so an outage can never look like "no champion".
+    """
     try:
         return client.get_model_version_by_alias(model_name, alias)
     except MlflowException as exc:
-        expected = f"Registered model alias {alias} not found."
-        if exc.error_code == "INVALID_PARAMETER_VALUE" and str(exc) == expected:
+        absent = {
+            ("INVALID_PARAMETER_VALUE", f"Registered model alias {alias} not found."),
+            ("RESOURCE_DOES_NOT_EXIST", f"Registered Model with name={model_name} not found"),
+        }
+        # A remote tracking server prefixes the message with its error code.
+        message = exc.message.removeprefix(f"{exc.error_code}: ")
+        if (exc.error_code, message) in absent:
             return None
         raise RegistryLookupError(
             f"could not resolve {model_name!r} alias {alias!r}: {exc}"
@@ -66,7 +76,8 @@ def get_alias_model_version(client: Any, model_name: str, alias: str) -> Any | N
 
 
 def _version_ref(mv: Any, alias: str) -> dict[str, Any]:
-    return {"alias": alias, "version": str(mv.version), "run_id": str(mv.run_id)}
+    run_id = str(mv.run_id) if mv.run_id else None
+    return {"alias": alias, "version": str(mv.version), "run_id": run_id}
 
 
 def _load_version(model_name: str, version: str) -> tuple[Any, Any, dict[str, Any]]:
@@ -242,6 +253,11 @@ def compare_model_versions(
         "reason": "comparison did not complete",
     }
     try:
+        for reference in (candidate, champion):
+            if reference is not None and reference["run_id"] is None:
+                raise PromotionComparisonError(
+                    f"{reference['alias']} version {reference['version']} has no source run"
+                )
         _, candidate_wrapper, candidate_metadata = _load_version(model_name, candidate["version"])
         candidate_manifest = _manifest(candidate_metadata, candidate["version"])
         champion_wrapper = None

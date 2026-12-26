@@ -16,38 +16,15 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = PROJECT_ROOT / "requirements-dev.txt"
 
-# Reviewed 2026-10-01. MLflow has no compatible 2.x fixes for these findings;
-# PyArrow's Python bindings do not expose the vulnerable pre-buffering API.
+# Reviewed 2026-12-26. Neither advisory has a released fix.
+# LightGBM: only malicious text-format model files during SHAP prediction; this
+# project loads its own registry artifacts and never computes contributions.
+# Pillow: ImageMath division on a crafted image; it is a plotting dependency of
+# MLflow and no code path here decodes images.
 ACCEPTED_FINDINGS = frozenset(
     {
-        ("mlflow", "2.22.5", "GHSA-gqvg-gmmx-x4hm"),
-        ("mlflow", "2.22.5", "PYSEC-2025-52"),
-        ("mlflow", "2.22.5", "PYSEC-2026-93"),
-        ("mlflow", "2.22.5", "PYSEC-2026-94"),
-        ("mlflow", "2.22.5", "PYSEC-2026-195"),
-        ("mlflow", "2.22.5", "PYSEC-2026-419"),
-        ("mlflow", "2.22.5", "PYSEC-2026-421"),
-        ("mlflow", "2.22.5", "PYSEC-2026-423"),
-        ("mlflow", "2.22.5", "PYSEC-2026-424"),
-        ("mlflow", "2.22.5", "PYSEC-2026-425"),
-        ("mlflow", "2.22.5", "PYSEC-2026-1639"),
-        ("mlflow", "2.22.5", "PYSEC-2026-1656"),
-        ("mlflow", "2.22.5", "PYSEC-2026-1660"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2219"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2220"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2221"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2222"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2654"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2655"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2656"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2657"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2658"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2659"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2660"),
-        ("mlflow", "2.22.5", "PYSEC-2026-2661"),
-        ("mlflow", "2.22.5", "PYSEC-2026-3686"),
-        ("mlflow", "2.22.5", "PYSEC-2026-3687"),
-        ("pyarrow", "17.0.0", "PYSEC-2026-113"),
+        ("lightgbm", "4.6.0", "CVE-2026-92786"),
+        ("pillow", "13.0.0", "CVE-2026-137940"),
     }
 )
 

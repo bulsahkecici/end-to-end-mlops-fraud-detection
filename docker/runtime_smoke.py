@@ -17,7 +17,7 @@ from types import SimpleNamespace
 def main():
     sys.path.insert(0, "/app")
     assert sys.version_info[:2] == (3, 11)
-    assert metadata.version("mlflow") == "2.22.5"
+    assert metadata.version("mlflow") == "3.19.0"
     for name in [
         "mlflow",
         "pyarrow",

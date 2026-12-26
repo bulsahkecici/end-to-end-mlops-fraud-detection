@@ -385,7 +385,7 @@ def run_training(
         metadata_path.write_text(json.dumps(metadata, indent=2, default=str))
 
         mlflow.pyfunc.log_model(
-            artifact_path="model",
+            name="model",
             python_model=FraudModelWrapper(),
             artifacts={"pipeline": str(pipeline_path), "metadata": str(metadata_path)},
             code_paths=[str(settings.project_root / "src")],

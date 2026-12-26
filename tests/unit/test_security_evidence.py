@@ -435,17 +435,17 @@ def test_runtime_build_tool_policy():
         assert "COPY --from=builder /opt/venv /opt/venv" in runtime
         assert "RUN python -m pip check && python -m pip uninstall -y pip" in runtime
         assert "build-essential" not in contents
-    assert "pyarrow==17.0.0" in (root / "requirements.txt").read_text()
+    assert "pyarrow==26.0.1" in (root / "requirements.txt").read_text()
 
 
-def test_checked_in_baseline_has_only_exact_mlflow_pyarrow_residuals():
+def test_checked_in_baseline_has_only_the_exact_lightgbm_residual():
     entries = security_evidence.load_baseline(security_evidence.BASELINE_PATH)
-    assert len(entries) == 44
-    assert {entry["package"] for entry in entries} == {"mlflow", "pyarrow"}
-    assert {entry["image_role"] for entry in entries} == {"api", "mlflow"}
-    assert all(
-        entry["installed_version"] == "2.22.5" for entry in entries if entry["package"] == "mlflow"
-    )
+    assert {(entry["image_role"], entry["package"]) for entry in entries} == {
+        ("api", "lightgbm"),
+        ("mlflow", "lightgbm"),
+    }
+    assert {entry["vulnerability_id"] for entry in entries} == {"CVE-2026-92786"}
+    assert {entry["installed_version"] for entry in entries} == {"4.6.0"}
 
 
 def test_mlflow_environment_metadata_tolerates_missing_build_tools(monkeypatch):

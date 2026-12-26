@@ -17,8 +17,14 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # src/config.py -> parent = src/, parent.parent = repo root.
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+# Make the documented `cp .env.example .env` workflow work for local Python
+# commands too. Existing shell variables remain authoritative.
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
 class ConfigError(RuntimeError):
@@ -88,7 +94,7 @@ class Settings:
 
     # --- mlflow ------------------------------------------------------------
     mlflow_tracking_uri: str = field(
-        default_factory=lambda: _env_str("MLFLOW_TRACKING_URI", "http://localhost:5000")
+        default_factory=lambda: _env_str("MLFLOW_TRACKING_URI", "http://localhost:5001")
     )
     experiment_name: str = field(
         default_factory=lambda: _env_str("MLFLOW_EXPERIMENT_NAME", "ieee-cis-fraud")

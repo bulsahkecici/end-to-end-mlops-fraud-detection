@@ -4,7 +4,7 @@
 > base-image decision below is unchanged; its MLflow 2.22.5 findings and MinIO notes
 > are historical.
 
-The selected runtime is **public Wolfi with upstream Python 3.11.17**, using
+The selected runtime is **public Wolfi with upstream Python 3.11.18**, using
 matched builder/runtime packages and a venv. Both images preserve MLflow 2.22.5,
 the API/model contract, auth/network configuration and separate promotion and
 deployment lifecycle. No model methodology or Phase 6 work is included.

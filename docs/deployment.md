@@ -271,7 +271,7 @@ changed findings/fix snapshots, and expired reviews fail closed. Stale entries
 fail closed until reviewed and reconciled. Never extend the baseline merely to
 make CI green; obtain fresh image evidence and document each unavoidable risk.
 
-The runtime images use digest-pinned public Wolfi with Python 3.11.17 and a
+The runtime images use digest-pinned public Wolfi with Python 3.11.18 and a
 shared exact APK package lock. Matching builder/runtime venvs retain MLflow
 3.19.0 and the fitted-model contract; API uid/gid remains 10001. Application
 Python constraints freeze resolution, and wheels are installed without building

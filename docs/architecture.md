@@ -53,7 +53,7 @@ Training registers an immutable version and assigns only `candidate`. Frozen pro
 
 Local-lite uses SQLite and local artifact storage; direct Python API execution requires no Docker daemon. The production-like profile runs Postgres, SeaweedFS (S3-compatible), MLflow, API and NGINX with private internal service networking; the object store is reachable only from MLflow. `scripts/validate_production_e2e.py` exercises the whole stack with synthetic data.
 
-API and MLflow containers use digest-pinned public Wolfi, Python 3.11.17, identical locked native packages and constrained application dependencies. Security evidence reconciles Trivy/Syft OS inventories, scans exact images and reachable Git history, checks native/serialization/server/API compatibility and publishes SPDX SBOMs. One reviewed LightGBM residual per image remains accepted risk. See [runtime decision](security/runtime-strategy.md).
+API and MLflow containers use digest-pinned public Wolfi, Python 3.11.18, identical locked native packages and constrained application dependencies. Security evidence reconciles Trivy/Syft OS inventories, scans exact images and reachable Git history, checks native/serialization/server/API compatibility and publishes SPDX SBOMs. One reviewed LightGBM residual per image remains accepted risk. See [runtime decision](security/runtime-strategy.md).
 
 ## Monitoring and release traceability
 

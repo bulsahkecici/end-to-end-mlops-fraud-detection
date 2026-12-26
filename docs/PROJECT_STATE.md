@@ -871,6 +871,11 @@ workflow was dispatched for these prose/license-only changes; prior authoritativ
 - 11 alert rules pass their `promtool` tests; a test alert reached a webhook.
 - 288 tests passed at 88.23% coverage, with Ruff, Black, mypy, `pip check`, the
   dependency audit and the canonical release verifier.
-- These runs used Debian-based stand-ins for the Wolfi images, because the Wolfi
-  registry was unreachable from that machine. The real images are checked by CI and
-  the manual security workflow.
+- These local runs first used Debian-based stand-ins for the Wolfi images, because the
+  Wolfi registry was unreachable from that machine. CI run
+  [51913728225](https://github.com/bulsahkecici/end-to-end-mlops-fraud-detection/actions/runs/51913728225)
+  and security run
+  [51913727758](https://github.com/bulsahkecici/end-to-end-mlops-fraud-detection/actions/runs/51913727758)
+  then verified the real Wolfi images at `b6a23ef`, after the pinned OS packages were
+  refreshed: one accepted HIGH finding per image (LightGBM), zero OS findings, zero
+  policy issues, and 43/43 Trivy/Syft OS package coverage for both images.

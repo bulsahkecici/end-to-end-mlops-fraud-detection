@@ -100,6 +100,18 @@ The production-like stack (Postgres, SeaweedFS object storage, MLflow, API, NGIN
 
 ## Local development: SYNTHETIC SMOKE / PLUMBING EVIDENCE
 
+`make install` creates `.venv` with Python 3.11. On macOS with Homebrew and Colima:
+
+```bash
+brew install python@3.11 libomp colima docker docker-compose docker-buildx
+colima start --cpu 4 --memory 8 --disk 60
+make install
+cp .env.example .env
+make docker-up   # starts MLflow on http://localhost:5001
+```
+
+Docker Desktop also works; do not run both at once. MLflow uses host port 5001 because macOS often reserves 5000 for AirPlay Receiver; `MLFLOW_HOST_PORT` overrides it.
+
 ```bash
 source .venv/bin/activate
 mkdir -p artifacts/local-smoke

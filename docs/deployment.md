@@ -13,12 +13,14 @@ docker compose --profile local-lite up -d mlflow
 ```
 
 - `mlflow`: sqlite backend store + local filesystem artifact store
-  (`./mlflow_db`).
+  (`./mlflow_db`), exposed on `http://localhost:5001` by default. Port 5001
+  avoids macOS AirPlay Receiver's common port-5000 conflict; customize it
+  with `MLFLOW_HOST_PORT`.
 - `api`: builds from `Dockerfile.api`, depends on `mlflow` being healthy, and
   requires a valid explicit deployment state before it becomes healthy.
 - `nginx`: rate-limited reverse proxy in front of `api`, published on
   loopback `:8080` (see "Rate limiting" below). `api` and MLflow also stay
-  available on loopback `:8000` and `:5000` for local debugging. Local-lite
+  available on loopback `:8000` and `:5001` for local debugging. Local-lite
   is a developer profile, not an internet-facing deployment.
 
 ### `production-like` (Postgres + SeaweedFS)

@@ -167,7 +167,7 @@ def test_select_threshold_rejects_unknown_strategy(val_labels_probs):
 # --- end-to-end training (synthetic, isolated mlflow store) ----------------
 
 
-def test_run_training_synthetic_end_to_end(mlflow_tmp_uri):
+def test_run_training_synthetic_end_to_end(mlflow_tmp_uri, tmp_path):
     result = run_training(
         data_source="synthetic",
         n_synthetic=800,
@@ -198,6 +198,9 @@ def test_run_training_synthetic_end_to_end(mlflow_tmp_uri):
     assert "fraud_rate" not in reserved_test
     root_artifacts = {item.path for item in client.list_artifacts(result["run_id"])}
     assert "test_metrics.json" not in root_artifacts
+    # Test runs must not leave artifacts in ./mlruns of the checkout.
+    artifact_uri = client.get_run(result["run_id"]).info.artifact_uri
+    assert artifact_uri.startswith((tmp_path / "mlartifacts").as_uri())
 
 
 def test_promotion_evaluation_is_distinct_from_final_test(mlflow_tmp_uri):

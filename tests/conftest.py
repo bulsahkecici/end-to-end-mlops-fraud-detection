@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import mlflow
 import pandas as pd
 import pytest
 
@@ -13,8 +14,16 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures" / "ieee-fraud-detection"
 
 @pytest.fixture
 def mlflow_tmp_uri(tmp_path: Path) -> str:
-    """An isolated, file-backed MLflow tracking+registry store per test."""
-    return f"sqlite:///{tmp_path / 'mlflow.db'}"
+    """An isolated, file-backed MLflow tracking+registry store per test.
+
+    A SQLite store defaults artifacts to ``./mlruns`` in the working directory,
+    so the experiment is created up front with its artifacts in ``tmp_path``.
+    """
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    mlflow.MlflowClient(tracking_uri=uri).create_experiment(
+        settings.experiment_name, artifact_location=(tmp_path / "mlartifacts").as_uri()
+    )
+    return uri
 
 
 @pytest.fixture

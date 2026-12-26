@@ -1,0 +1,17 @@
+# Sends every alert to the URL stored in secrets/webhook_url (ignored by Git).
+route:
+  receiver: webhook
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: ui-only
+      matchers: ['severity = "info"']
+
+receivers:
+  - name: ui-only
+  - name: webhook
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/webhook_url
+        send_resolved: true

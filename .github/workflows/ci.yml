@@ -5,12 +5,6 @@ on:
     branches: [main, master, "fix/**"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      run_production_like:
-        description: "Run the MinIO-dependent production-like lifecycle (currently upstream-blocked)"
-        required: false
-        default: false
-        type: boolean
 
 env:
   PYTHON_VERSION: "3.11"
@@ -72,8 +66,8 @@ jobs:
       # Dummy values so `docker compose config` can parse the
       # production-like profile's required vars — never real secrets.
       POSTGRES_PASSWORD: ci-only-placeholder
-      MINIO_ROOT_USER: ci-only-placeholder
-      MINIO_ROOT_PASSWORD: ci-only-placeholder
+      S3_ACCESS_KEY_ID: ci-only-placeholder
+      S3_SECRET_ACCESS_KEY: ci-only-placeholder
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -89,22 +83,19 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Validate docker compose config (both profiles)
+      - name: Validate docker compose config (all profiles)
         run: |
           docker compose --profile local-lite config
-          docker compose --profile production-like config
+          docker compose --profile production-like --profile monitoring config
 
       - name: Build API image
         run: docker build -f Dockerfile.api -t ieee-fraud-api:ci .
 
-      - name: Production-like deploy, serve, and rollback smoke (manual opt-in)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_production_like }}
-        run: python scripts/validate_production_e2e.py
+      - name: Check Prometheus rules and Alertmanager configs
+        run: make alerts-check
 
-      - name: Report production-like MinIO blocker
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_production_like != true }}
-        run: |
-          echo "::notice title=Production-like E2E not run::The retained Community MinIO container distribution is obsolete/unavailable. This required CI run does not claim the production-like lifecycle passed; use workflow_dispatch with run_production_like=true only after an S3-compatible object-store decision."
+      - name: Production-like deploy, serve, rollback, and monitoring lifecycle
+        run: python scripts/validate_production_e2e.py
 
   e2e-smoke:
     runs-on: ubuntu-latest

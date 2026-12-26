@@ -1,0 +1,107 @@
+# Starting thresholds: tune them on real traffic before paging anyone.
+# Tested by alerts.test.yml. Response steps are in docs/monitoring.md.
+groups:
+  - name: fraud-api
+    rules:
+      - alert: FraudApiDown
+        expr: up{job="ieee-fraud-api"} == 0 or absent(up{job="ieee-fraud-api"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The fraud API cannot be scraped.
+
+      - alert: FraudModelNotLoaded
+        expr: model_loaded == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The fraud API is running without a servable model.
+
+      - alert: FraudPredictionErrors
+        expr: increase(prediction_exceptions_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Prediction requests are failing inside the model pipeline.
+
+      - alert: FraudApiServerErrorRate
+        expr: |
+          sum(rate(http_requests_total{endpoint="/predict", status_code=~"5.."}[10m]))
+            / sum(rate(http_requests_total{endpoint="/predict"}[10m])) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 1% of prediction requests return a server error.
+
+      - alert: FraudApiHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{endpoint="/predict"}[10m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 95th percentile prediction latency is above one second.
+
+      - alert: FraudApiAuthenticationFailures
+        expr: increase(authentication_failures_total[10m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: Many requests were rejected for a missing or invalid API key.
+
+      - alert: FraudApiOversizedRequests
+        expr: increase(request_body_size_rejections_total[10m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: Many requests were rejected for exceeding the body limit.
+
+      - alert: FraudApiInvalidRecords
+        expr: |
+          sum(increase(semantic_validation_failures_total[10m])) > 10
+          and
+          sum(increase(semantic_validation_failures_total[10m]))
+            / sum(increase(http_requests_total{endpoint="/predict"}[10m])) > 0.01
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 1% of prediction requests break the feature contract.
+
+      - alert: FraudPredictionLogFailing
+        expr: increase(prediction_log_failures_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Served predictions are missing from the prediction log.
+
+      # Compares each day's share of fraud decisions with the previous week.
+      - alert: FraudDecisionRateShift
+        expr: |
+          (
+            sum(increase(fraud_predictions_total[1d])) / sum(increase(predictions_total[1d]))
+              > 2 * (sum(increase(fraud_predictions_total[7d] offset 1d))
+                     / sum(increase(predictions_total[7d] offset 1d)))
+            or
+            sum(increase(fraud_predictions_total[1d])) / sum(increase(predictions_total[1d]))
+              < 0.5 * (sum(increase(fraud_predictions_total[7d] offset 1d))
+                       / sum(increase(predictions_total[7d] offset 1d)))
+          )
+          and sum(increase(predictions_total[1d])) > 1000
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The share of transactions flagged as fraud halved or doubled; run a drift report.
+
+      - alert: FraudModelVersionChanged
+        expr: |
+          count by (model_name) (
+            group by (model_name, model_version) (last_over_time(model_info[15m]))) > 1
+        labels:
+          severity: info
+        annotations:
+          summary: The served model version changed; confirm it was an approved deployment.

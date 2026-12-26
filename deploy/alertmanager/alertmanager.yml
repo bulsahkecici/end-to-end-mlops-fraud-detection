@@ -1,0 +1,8 @@
+# Default: alerts are grouped and shown in the Alertmanager UI; nothing is sent.
+# For delivery, use alertmanager.webhook.yml (see docs/monitoring.md).
+route:
+  receiver: ui-only
+  group_by: [alertname]
+
+receivers:
+  - name: ui-only

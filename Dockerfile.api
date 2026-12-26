@@ -19,12 +19,16 @@ ENV PATH=/opt/venv/bin:$PATH LANG=C.UTF-8
 RUN python -m pip check && python -m pip uninstall -y pip
 WORKDIR /app
 COPY --chown=10001:10001 src ./src
+RUN mkdir -p /var/lib/fraud-api/predictions \
+    && chown -R 10001:10001 /var/lib/fraud-api \
+    && chmod 700 /var/lib/fraud-api/predictions
 USER 10001:10001
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     MLFLOW_TRACKING_URI=http://mlflow:5000 \
     MODEL_NAME=ieee_fraud_lgbm \
     API_MAX_BATCH_SIZE=500 \
+    MLFLOW_DISABLE_TELEMETRY=true \
     MPLCONFIGDIR=/tmp/matplotlib
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \

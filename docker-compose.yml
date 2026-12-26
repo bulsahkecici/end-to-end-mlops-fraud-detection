@@ -13,6 +13,16 @@ x-api-env-common: &api-env-common
   API_KEY_ENABLED: ${API_KEY_ENABLED:-false}
   API_KEY: ${API_KEY:-}
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
+  PREDICTION_LOG_ENABLED: ${PREDICTION_LOG_ENABLED:-false}
+  PREDICTION_LOG_DIR: /var/lib/fraud-api/predictions
+  PREDICTION_LOG_RETENTION_DAYS: ${PREDICTION_LOG_RETENTION_DAYS:-30}
+
+x-object-store-client-env: &object-store-client-env
+  MLFLOW_S3_ENDPOINT_URL: http://object-store:8333
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  AWS_DEFAULT_REGION: us-east-1
+  MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
 
 x-nginx-env-common: &nginx-env-common
   RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-10}
@@ -34,6 +44,7 @@ services:
       mlflow server --host 0.0.0.0 --port 5000
       --backend-store-uri sqlite:////db/mlflow.db
       --serve-artifacts --artifacts-destination /db/artifacts
+      --allowed-hosts mlflow:5000,localhost:*,127.0.0.1:*
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:5000/health')"]
       interval: 10s
@@ -52,10 +63,13 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow:5000
     volumes:
       - ${DEPLOYMENT_STATE_DIR:-./artifacts/deployment}:/deployment:ro
+      - prediction_logs:/var/lib/fraud-api/predictions
     depends_on:
       mlflow:
         condition: service_healthy
-    networks: [mlops]
+    networks:
+      mlops:
+        aliases: [fraud-api]
     restart: unless-stopped
 
   # Rate-limited front door: put this in front of `api` for anything
@@ -80,8 +94,8 @@ services:
 
   # ---------------------------------------------------------------------
   # production-like profile: Postgres-backed MLflow tracking store +
-  # MinIO (S3-compatible) artifact store. Requires POSTGRES_PASSWORD,
-  # MINIO_ROOT_USER, MINIO_ROOT_PASSWORD to be set (see .env.example) —
+  # SeaweedFS (S3-compatible) artifact store. Requires POSTGRES_PASSWORD,
+  # S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY to be set (see .env.example) —
   # docker compose refuses to start without them.
   # ---------------------------------------------------------------------
   postgres:
@@ -100,38 +114,47 @@ services:
       retries: 10
     networks: [mlops]
 
-  minio:
-    image: minio/minio:latest
+  # Master, volume, and filer listeners stay on the container's loopback; only
+  # the authenticated S3 endpoint is reachable, and only on `storage`.
+  object-store:
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     profiles: ["production-like"]
-    command: server /data --console-address ":9001"
+    command:
+      - server
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -master.telemetry=false
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=0
+      - -filer
+      - -s3
+      - -s3.ip.bind=0.0.0.0
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set in .env}
     volumes:
-      - minio_data:/data
+      - object_store_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
       interval: 5s
       timeout: 5s
       retries: 20
-    networks: [mlops]
+    networks: [storage]
 
-  minio-init:
-    image: minio/mc:latest
+  object-store-init:
+    build: *mlflow-build
     profiles: ["production-like"]
     depends_on:
-      minio:
+      object-store:
         condition: service_healthy
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env}
-      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
-      mc mb --ignore-existing -p local/$${MLFLOW_ARTIFACT_BUCKET}
-      "
-    networks: [mlops]
+    environment: *object-store-client-env
+    volumes:
+      - ./deploy/object-store/init_bucket.py:/init_bucket.py:ro
+    command: ["python", "/init_bucket.py"]
+    networks: [storage]
 
   mlflow-prod:
     build: *mlflow-build
@@ -139,23 +162,21 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      minio-init:
+      object-store-init:
         condition: service_completed_successfully
-    environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+    environment: *object-store-client-env
     command: >
       mlflow server --host 0.0.0.0 --port 5000
       --backend-store-uri postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
       --serve-artifacts --artifacts-destination s3://${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      --allowed-hosts mlflow-prod:5000,localhost:*,127.0.0.1:*
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:5000/health')"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 15s
-    networks: [mlops]
+    networks: [mlops, storage]
 
   api-prod:
     build: *api-build
@@ -165,10 +186,13 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow-prod:5000
     volumes:
       - ${DEPLOYMENT_STATE_DIR:-./artifacts/deployment}:/deployment:ro
+      - prediction_logs:/var/lib/fraud-api/predictions
     depends_on:
       mlflow-prod:
         condition: service_healthy
-    networks: [mlops]
+    networks:
+      mlops:
+        aliases: [fraud-api]
     restart: unless-stopped
 
   nginx-prod:
@@ -187,10 +211,50 @@ services:
     networks: [mlops]
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------
+  # monitoring profile: add it to either profile above, for example
+  # `docker compose --profile local-lite --profile monitoring up -d`.
+  # Prometheus scrapes whichever API is running through the shared
+  # `fraud-api` network alias. Alertmanager only shows alerts in its own UI
+  # until a notification config is selected (see docs/monitoring.md).
+  # ---------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    profiles: ["monitoring"]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks: [mlops]
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/alertmanager/${ALERTMANAGER_CONFIG:-alertmanager.yml}
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_HOST_PORT:-9093}:9093"
+    volumes:
+      - ./deploy/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    networks: [mlops]
+    restart: unless-stopped
+
 networks:
   mlops:
     driver: bridge
+  # Only MLflow and the bucket initializer can reach the object store.
+  storage:
+    driver: bridge
+    internal: true
 
 volumes:
   postgres_data:
-  minio_data:
+  object_store_data:
+  prediction_logs:
+  prometheus_data:
+  alertmanager_data:

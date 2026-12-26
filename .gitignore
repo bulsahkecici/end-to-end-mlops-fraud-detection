@@ -21,3 +21,5 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+deploy/alertmanager/secrets/*
+!deploy/alertmanager/secrets/.gitkeep

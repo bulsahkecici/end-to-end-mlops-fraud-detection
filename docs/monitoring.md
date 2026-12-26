@@ -27,7 +27,7 @@ paths use the fixed value `unmatched`. `model_name`, `model_version`,
 tracebacks are not logged at the API boundary because third-party messages can
 contain artifact paths or connection details. **Raw transaction payloads,
 prediction values, API keys, credentials, and artifact contents are never
-logged**. Every
+written to this log**; the separate opt-in prediction log is described below. Every
 response also carries an `X-Request-ID` header matching the log line, so a
 client-reported issue can be traced to its exact log entry.
 
@@ -41,6 +41,7 @@ client-reported issue can be traced to its exact log entry.
 | `predictions_total` | Counter | — | individual predictions returned |
 | `fraud_predictions_total` | Counter | — | predictions with `fraud_prediction == 1` |
 | `prediction_exceptions_total` | Counter | — | exceptions during `/predict` |
+| `prediction_log_failures_total` | Counter | — | served batches missing from the prediction log |
 | `authentication_failures_total` | Counter | — | API-key rejections |
 | `request_body_size_rejections_total` | Counter | — | in-process body-limit rejections |
 | `semantic_validation_failures_total` | Counter | `code` | rejected requests; one issue uses its allowlisted code, while multiple issues use `multiple` and unknown single codes use `other` |
@@ -60,15 +61,8 @@ text, API key, or request value. HTTP methods are limited to standard methods
 plus `OTHER`; status codes are finite; semantic validation codes are explicitly
 allowlisted.
 
-Example scrape config:
-
-```yaml
-scrape_configs:
-  - job_name: ieee-fraud-api
-    static_configs:
-      - targets: ["api:8000"]
-    metrics_path: /metrics
-```
+The `monitoring` Compose profile already scrapes the API
+(`deploy/prometheus/prometheus.yml`).
 
 Useful PromQL starting points:
 
@@ -78,13 +72,30 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))  # p95 
 rate(fraud_predictions_total[1h]) / rate(predictions_total[1h])           # rolling fraud rate
 ```
 
-## Operator alert guidance
+## Alerts
 
-No Alertmanager, paging, ticketing, or other delivery integration is installed
-by this repository. The following are initial operator-owned alert candidates,
-not claims that alerts are currently firing. Tune durations and thresholds from
-real traffic before making them paging rules, and keep the raw API key, request
-body, prediction values, and high-cardinality identifiers out of annotations.
+```bash
+docker compose --profile local-lite --profile monitoring up -d
+```
+
+Prometheus (`127.0.0.1:9090`) evaluates `deploy/prometheus/alerts.yml` and sends
+firing alerts to Alertmanager (`127.0.0.1:9093`). Use `production-like` in place of
+`local-lite` for that stack. `make alerts-check` validates the files and runs the
+rule tests in `alerts.test.yml`.
+
+By default Alertmanager only shows alerts in its UI. To deliver them to a webhook:
+
+```bash
+printf '%s' 'https://example.com/your-webhook' > deploy/alertmanager/secrets/webhook_url
+# set ALERTMANAGER_CONFIG=alertmanager.webhook.yml in .env, then recreate alertmanager
+```
+
+The URL file is ignored by Git and must be readable by the container user. For
+email or chat services, add a receiver in the same file. Rules cover: API or scrape
+target down, model not loaded, prediction errors, server error rate, latency,
+authentication failures, oversized or invalid requests, prediction-log failures, a
+halved or doubled fraud-decision rate, and a changed model version. Thresholds are
+starting points; tune them on real traffic before paging anyone.
 
 | Signal | Suggested initial trigger | Operator response |
 |---|---|---|
@@ -92,12 +103,36 @@ body, prediction values, and high-cardinality identifiers out of annotations.
 | Request-body rejection | `increase(request_body_size_rejections_total[10m]) > 10` | Determine whether a client regression or abusive traffic caused the increase. Confirm proxy and application limits agree; do not raise the limit until memory/load impact is reviewed. |
 | Semantic validation | Rejections exceed both 10 requests and 1% of `/predict` traffic over 10 minutes | Group only by the bounded `code` label, compare with client/schema releases, and inspect sanitized logs by request ID. A contract change requires explicit validation, tests, and documentation. |
 | Readiness or model load | Any sustained `model_loaded == 0`, repeated `readiness_failures_total` increase, or any `model_load_failures_total` increase during rollout | Check immutable deployment state, registry/artifact reachability, and the startup error class. Keep the instance out of rotation. Use the explicit deployment rollback only after identifying a known-good recorded target; liveness alone is not readiness. |
-| Drift report | Any check or overall result is `BREACH`; exit 2 is an execution/configuration incident | Verify reference/current sources, UTC windows, contract fingerprints, and model/run/deployment identity before interpreting drift. Investigate the breached bounded metric; do not automatically retrain, promote, deploy, or roll back. |
+| Drift report | Any check or overall result is `BREACH`; exit 2 is an execution/configuration incident. This is a command result, not a Prometheus alert. | Verify reference/current sources, UTC windows, contract fingerprints, and model/run/deployment identity before interpreting drift. Investigate the breached bounded metric; do not automatically retrain, promote, deploy, or roll back. |
 | Deployment identity/change | `model_info` changes outside an approved window, or deployment logs show an unexpected deployment ID/action | Reconcile the exact model version, run ID, deployment ID, source commit, and append-only deployment history with the approved change. Remove traffic or explicitly roll back if identity cannot be explained. |
 
-Absence of samples is not success. Alerting infrastructure should separately
-detect scrape failure and missing targets so an unavailable metrics endpoint
-cannot silently look healthy.
+A missing scrape target raises `FraudApiDown`, so an unavailable metrics endpoint
+does not look healthy.
+
+## Prediction log
+
+Set `PREDICTION_LOG_ENABLED=true` to keep served predictions for drift analysis. It
+is off by default because the files contain transaction features. Each record stores
+the features the model recognises, the prediction, the model version and run, the
+time, and the request ID; unknown request fields and headers are never stored.
+
+Files are owner-only, one per UTC day, in the `prediction_logs` volume (or
+`PREDICTION_LOG_DIR` outside Docker), and are deleted after
+`PREDICTION_LOG_RETENTION_DAYS` (default 30). Give each API replica its own
+directory. If a write fails, the request still succeeds and
+`prediction_log_failures_total` increases.
+
+Export one time window of the contract's model as the drift command's `--current`
+file:
+
+```bash
+python -m src.monitoring.prediction_log export \
+  --log-dir artifacts/predictions \
+  --contract monitoring-contract.json \
+  --window-start 2026-02-01T00:00:00+00:00 \
+  --window-end 2026-02-28T23:59:59+00:00 \
+  --output reports/current-2026-02.csv
+```
 
 ## Drift monitoring
 
@@ -218,12 +253,8 @@ fail the command.
 
 ## What isn't covered
 
-- No automated alert delivery is wired up. The guidance above is a runbook and
-  starting policy, not evidence of a configured Prometheus Alertmanager,
-  PagerDuty, ticketing, or notification path.
-- No prediction-log persistence for offline drift analysis — the drift
-  command expects the caller to supply a "current" CSV (e.g. exported from
-  wherever inference requests are archived); this project does not itself
-  persist a rolling window of served requests.
-- No delayed-label performance monitoring, label warehouse, streaming
-  monitoring, automatic retraining/promotion/rollback, or alert delivery.
+- Delayed-label performance monitoring: real fraud outcomes are not collected or
+  joined to logged predictions.
+- Scheduled drift runs, streaming monitoring, and automatic
+  retraining/promotion/rollback.
+- A ready-made paging or email integration beyond the generic webhook receiver.

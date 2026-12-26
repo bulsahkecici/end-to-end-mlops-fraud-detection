@@ -22,7 +22,9 @@ flowchart TD
   Champion --> Deploy[Explicit deployment event and append-only history]
   Deploy --> API[API loads immutable version at startup]
   API --> NGINX[Optional NGINX proxy]
-  API --> Monitor[Prometheus metrics and offline supplied-file drift]
+  API --> Monitor[Prometheus metrics and alert rules]
+  API --> PredictionLog[Opt-in prediction log]
+  PredictionLog --> Drift[Offline drift report]
   Split --> Final[Reserved final-test rows]
   Deploy --> Report[Explicit immutable final-test report]
   Final --> Report
@@ -49,13 +51,13 @@ Training registers an immutable version and assigns only `candidate`. Frozen pro
 
 ## Storage and runtime
 
-Local-lite uses SQLite and local artifact storage; direct Python API execution requires no Docker daemon. The production-like profile defines Postgres, Community MinIO/S3, MLflow, API and NGINX with private internal service networking. Its archived Community MinIO image distribution remains a documented external limitation; this diagram is not a claim that the complete stack passed E2E.
+Local-lite uses SQLite and local artifact storage; direct Python API execution requires no Docker daemon. The production-like profile runs Postgres, SeaweedFS (S3-compatible), MLflow, API and NGINX with private internal service networking; the object store is reachable only from MLflow. `scripts/validate_production_e2e.py` exercises the whole stack with synthetic data.
 
-API and MLflow containers use digest-pinned public Wolfi, Python 3.11.17, identical locked native packages and constrained application dependencies. Security evidence reconciles Trivy/Syft OS inventories, scans exact images and reachable Git history, checks native/serialization/server/API compatibility and publishes SPDX SBOMs. The 22 reviewed Python residuals per image remain accepted risk. See [runtime decision](security/runtime-strategy.md).
+API and MLflow containers use digest-pinned public Wolfi, Python 3.11.17, identical locked native packages and constrained application dependencies. Security evidence reconciles Trivy/Syft OS inventories, scans exact images and reachable Git history, checks native/serialization/server/API compatibility and publishes SPDX SBOMs. One reviewed LightGBM residual per image remains accepted risk. See [runtime decision](security/runtime-strategy.md).
 
 ## Monitoring and release traceability
 
-Request middleware provides bounded bodies, optional API-key authentication, request IDs, redacted structured logging and Prometheus counters. Offline drift uses reference-derived bins, bounded categories, deterministic metrics and supplied provenance. Live prediction logging, delayed-label performance monitoring and alerts remain deferred.
+Request middleware provides bounded bodies, optional API-key authentication, request IDs, redacted structured logging and Prometheus counters. Offline drift uses reference-derived bins, bounded categories, deterministic metrics and supplied provenance. An opt-in prediction log feeds the drift command, and the `monitoring` Compose profile adds Prometheus alert rules with Alertmanager. Delayed-label performance monitoring remains deferred.
 
 Canonical release traceability is: raw file SHA-256 → dataset fingerprint → split fingerprints → committed config → training commit/run → immutable model version → candidate → frozen promotion gate → champion → deployment event/history → immutable readiness → single explicit final-test report → safe release manifest → annotated `ieee-cis-v1` tag (`243212ce211ceedb02e7230a53f4017b33d3decb`). [Reproduction guide](canonical-release.md) gives executable commands; `scripts.verify_canonical_release` rejects mismatched identities. Private artifacts are retained locally and are not GitHub release attachments.
 
@@ -70,7 +72,8 @@ Canonical release traceability is: raw file SHA-256 → dataset fingerprint → 
 | `src/registry/` | Comparable rescoring and explicit promotion |
 | `src/deployment/` | Immutable deployment/rollback history |
 | `src/api/` | Validated HTTP inference, health/readiness, metrics |
-| `src/monitoring/` | Offline deterministic drift |
+| `src/monitoring/` | Prediction log and offline deterministic drift |
+| `deploy/` | NGINX, object-store, Prometheus and Alertmanager configuration |
 | `scripts/canonical_release.py` | Source audit and preregistration |
 | `scripts/verify_canonical_release.py` | Safe release identity checks |
 | `releases/ieee-cis-v1/` | Safe metadata only |
